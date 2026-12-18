@@ -1,0 +1,53 @@
+schema_version: 2
+app_id: io.github.nimiplatform.watchparty
+profile: standalone
+manifest_role: submitted-input
+carriers:
+  - managed-web
+  - web
+locales:
+  en:
+    display_name: WatchParty
+    summary: Local-first cinema screening room and AI film club with local video playback, interactive SRT/VTT subtitle transcript, screening playlists, timestamped notes, and a spoiler-free AI Film Companion.
+  zh:
+    display_name: WatchParty 私人放映室
+    summary: 本地优先的深色影院放映室与 AI 观影俱乐部，支持本地视频播放、交互式 SRT/VTT 字幕脚本、放映片单队列、时间戳观影笔记与防剧透 AI 观影伴侣。
+surface_tone: dark
+access_mode: guest-preview
+public_slug: watchparty
+routing_mode: spa
+app_access:
+  - runtime.consume
+ai_slots:
+  - slot_id: companion
+    capability_contract: text.generate
+    label: AI Film Companion
+    description: Spoiler-free scene and subtitle explainer, bilingual subtitle translator, and film club discussion and recap assistant grounded on the current playback window and room notes.
+    required: true
+remote_access:
+  mode: direct
+storage_policy:
+  kind: nimi-mediated-default
+build:
+  output_dir: dist/renderer
+  build_command: pnpm run build
+  test_command: pnpm run test:app
+  targets:
+    desktop-universal:
+      payload_path: dist/renderer
+      runtime_entry: payload/index.html
+      build_command: pnpm run build
+    web:
+      payload_path: dist-web
+      runtime_entry: payload/index.html
+      build_command: pnpm run build:web
+local_development:
+  electron:
+    renderer_origin: http://127.0.0.1:4437
+  web:
+    command: pnpm run dev:web
+    local_port: 4437
+metadata:
+  icon: assets/icon.png
+  homepage_url: https://github.com/nimiplatform/watchparty
+  support_url: https://github.com/nimiplatform/watchparty/issues

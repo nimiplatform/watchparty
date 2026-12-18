@@ -1,33 +1,41 @@
-import { loadEnvFile } from "node:process";
-import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+import { nimiAppVitePlugin } from "@nimiplatform/app-tools/vite";
 
-try {
-  loadEnvFile();
-} catch (e) {
-  console.log(e);
-}
+const repoRoot = path.dirname(fileURLToPath(import.meta.url));
 
-export default {
-  resolve: {
-    alias: [
-      {
-        find: /^webtorrent$/,
-        replacement: "webtorrent/dist/webtorrent.min.js",
-      },
+export default defineConfig(({ mode }) => {
+  const isWebCarrier =
+    mode === "web" ||
+    mode === "web-release" ||
+    process.env.NIMI_APP_CARRIER === "web";
+  const outDir = path.resolve(
+    repoRoot,
+    isWebCarrier ? "dist-web" : "dist/renderer",
+  );
+
+  return {
+    root: repoRoot,
+    base: "./",
+    plugins: [
+      nimiAppVitePlugin({
+        root: repoRoot,
+        ...(isWebCarrier ? { env: { NIMI_APP_CARRIER: "web" } } : {}),
+      }),
+      react(),
     ],
-  },
-  build: {
-    outDir: "build",
-    // sourcemap: true,
-  },
-  server: {
-    https:
-      process.env.SSL_CRT_FILE && process.env.SSL_KEY_FILE
-        ? {
-            key: fs.readFileSync(process.env.SSL_KEY_FILE),
-            cert: fs.readFileSync(process.env.SSL_CRT_FILE),
-          }
-        : null,
-    allowedHosts: true,
-  },
-};
+    server: {
+      host: "127.0.0.1",
+      port: 4437,
+      strictPort: true,
+    },
+    build: {
+      outDir,
+      emptyOutDir: true,
+      sourcemap: false,
+      minify: true,
+    },
+  };
+});
