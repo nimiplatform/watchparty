@@ -9,7 +9,10 @@
 # production & build artifacts
 /build
 /dist
+/dist-electron
+/dist-electron-package
 /dist-web
+/.nimi/local
 *.nimiapp
 **/.vite/
 

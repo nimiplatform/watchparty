@@ -1,38 +1,34 @@
-# WatchParty
+# WatchParty — Multi-Device Synchronized Screening Room & AI Film Club
 
-WatchParty is a local-first dark-cinema screening room and AI film club for Nimi Desktop and Hosted Web. Play local video files directly in your browser, import `.srt` or `.vtt` subtitles into an interactive timestamped transcript sidebar, organize custom screening queues, capture timestamped reaction notes and bookmarks, and launch immediately offline with built-in demo screenings—no account, cloud room server, or third-party API keys required.
+WatchParty runs an embedded **zero-database upstream WatchParty Express 5 + Socket.IO 4.8 server** directly inside a Nimi Native Desktop app (`native` Electron host), paired with a dark-cinema screening room, interactive SRT/VTT subtitle theater, timestamped film club notes, and an optional spoiler-free **AI Film Companion**.
 
-## First steps
+## First Steps
 
-1. Open WatchParty to enter your personal screening room immediately in Guest Preview mode. Press **Play** on the built-in offline demo screening to explore synchronized cinema subtitles, timestamped notes, and the queue—or click **Open Video** (or drag and drop a local `.mp4`, `.webm`, or `.mov` file onto the screen) to screen your own film.
-2. Click **Import SRT/VTT** (or open the **Subtitles** tab in the sidebar) to attach local `.srt` or `.vtt` captions. Click any transcript line to jump straight to that moment, or select lines you want to study.
-3. Add timestamped reactions and bookmarks from the **Notes** tab (or click quick reaction stamps below the player) to build a screening log for your film club.
-4. Click **AI Film Companion** in the top bar whenever you want on-demand help:
-   - **Scene Explainer (Spoiler-Free):** Explains idioms, cinematic references, and subtext using only dialogue up to your current playback timestamp—never leaking later scenes.
-   - **Translate Subtitles:** Translates the active or selected subtitle lines into your chosen language, with one-click **Save Bilingual Note** back into the room's timestamped notes.
-   - **Club Discussion & Recap:** Summarizes your watched scene context and timestamped notes into a screening recap and discussion prompts.
+1. **Host or Join a Live Synchronized Room** — Click **Live Sync** in the top bar to create a real WatchParty Socket.IO room (with authentic upstream 3-word room slugs generated from `words/`) on the embedded local server, or connect to another WatchParty server URL.
+2. **Invite a Second Device on Your LAN** — Toggle **LAN Host (`0.0.0.0`)** inside **Live Sync** when you want friends on the same Wi-Fi/LAN to join your room URL (`http://<LAN-IP>:<port>/?room=<slug>`). Play, pause, seek, playback rate, loop, roster, and live chat synchronize across all connected Socket.IO clients in real time.
+3. **Load Local Video & SRT/VTT Subtitles** — Click **Open Video** or drag and drop `.mp4`/`.webm`/`.mov` files and `.srt`/`.vtt` subtitles directly onto the theater stage. Click any subtitle line to seek immediately, or select lines to translate.
+4. **Take Timestamped Film Club Notes** — Press `B` to bookmark the active scene or open the **Notes** tab to record timestamped reactions and export your club discussion as Markdown.
 
-## Models and configuration
+## Optional Spoiler-Free AI Film Companion (Nimi Runtime)
 
-AI model selection and routing are managed exclusively through Nimi Center on your Nimi PC. WatchParty never asks for or stores third-party provider API keys.
+Click **AI Film Companion** whenever you want on-demand cinema commentary powered by your connected Nimi PC (`companion` slot):
 
-- **AI Film Companion (`companion`, required for AI actions):** Streams spoiler-free scene explanations, bilingual subtitle translations, and film club discussion recaps grounded on your current subtitle timestamp window and room notes. You can switch the active model directly from the model pill inside the AI Film Companion panel.
+- **Explain Scene (Spoiler-Free)** — Explains idioms, cultural allusions, and subtext strictly capped at your current playback timestamp (`<= currentTime + 2s`).
+- **Translate Subtitles** — Translates selected or recent subtitle cues into your target language and saves bilingual notes in one click.
+- **Film Club Recap & Prompts** — Summarizes the watched segment and your room notes into discussion prompts.
 
-## Data handling and storage
+## Data Ownership & Privacy
 
-- **Local-first browser storage:** Screening rooms, playlists/queues, imported subtitle transcripts, timestamped reaction notes, bookmarks, and saved bilingual AI notes are stored locally in your browser's `localStorage`.
-- **Portable backups:** Use **Backup JSON** in the top bar at any time to export or restore your screening rooms, playlists, subtitles, and notes as a local `.json` file, or export room notes as Markdown from the **Notes** tab.
-- **Local media privacy:** Local video files played via **Open Video** stay on your device as temporary browser `Blob` URLs and are never uploaded to external servers.
-- **On-demand AI context:** Only the subtitle window (capped at your current timestamp for spoiler safety) and notes needed for your requested AI Film Companion action are sent to your configured Nimi Runtime model slot when you click run. Disconnecting Nimi Runtime only stops active AI streams and never clears your local playlists, subtitles, or notes.
+- By default, the embedded WatchParty Express/Socket.IO server listens only on `127.0.0.1` (local loopback). LAN hosting (`0.0.0.0`) is strictly opt-in via the **LAN Host** toggle inside **Live Sync**.
+- Screening playlists, subtitles, and timestamped notes stay locally inside your desktop host profile. Ephemeral live Socket.IO room state exists only in memory while the app is open.
+- Signing out, revoking Nimi access, or switching accounts aborts active AI streams and clears ephemeral AI Companion output while **never deleting** your saved rooms, subtitles, or notes.
 
-## Known limitations
+## Differences from Upstream Hosted WatchParty
 
-- **Local video file re-attachment:** Browsers cannot persist direct filesystem paths across page reloads for security reasons. Your playlist metadata, subtitles, and timestamped notes persist automatically, while local video files need to be re-selected when reopening a session.
-- **Codec support:** Local playback relies on codecs supported by your browser or Nimi Desktop Chromium engine (MP4/H.264, WebM/VP9/AV1, Ogg).
-- **Single-session AI streams:** Streaming AI Companion outputs run in the active window session; closing or reloading cancels in-flight streams cleanly.
+- Restores upstream WatchParty's core zero-DB Express 5 + Socket.IO 4.8 room synchronization engine (`CMD:host`, `CMD:play`, `CMD:pause`, `CMD:seek`, `CMD:playbackRate`, `CMD:loop`, `CMD:chat`, `CMD:name`, `CMD:playlist*`, `REC:*`) and moniker word lists (`words/`) locally.
+- Optional cloud SaaS backends from upstream (`PostgreSQL` permanent rooms, `Redis` shard metrics, `Firebase` auth, `Stripe` billing, and Docker cloud `vBrowser` VMs) are intentionally excluded so WatchParty works out of the box with zero external servers or accounts.
 
-## Help and source
+## Help & Upstream Project
 
-- Nimi adaptation repository: https://github.com/nimiplatform/watchparty
-- Issue tracker and support: https://github.com/nimiplatform/watchparty/issues
-- Upstream project (MIT): https://github.com/howardchung/watchparty
+- WatchParty Nimi adaptation & issue tracker: https://github.com/nimiplatform/watchparty/issues
+- Upstream WatchParty project (MIT License): https://github.com/howardchung/watchparty

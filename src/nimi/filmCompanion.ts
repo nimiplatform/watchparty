@@ -3,6 +3,9 @@ import {
   isNimiConnectionRequiredResult,
   requireNimiRuntime,
   waitForNimiShell,
+  type NimiAppScope,
+  type NimiAppSessionSnapshot,
+  type NimiScopeChangeReason,
   type NimiShellElement,
 } from "@nimiplatform/app-shell";
 import type { NimiLocalAppTextMessage } from "@nimiplatform/sdk/app";
@@ -20,6 +23,24 @@ import {
 } from "../utils/subtitles";
 
 export const COMPANION_SLOT_ID = "companion";
+
+export type AccountClearedReason = "revoked" | "signed-out" | "session-changed";
+
+let accountEpoch = 0;
+let activeViewKey: string | null = null;
+
+export function getNimiAccountEpoch(): number {
+  return accountEpoch;
+}
+
+export function getNimiActiveViewKey(): string | null {
+  return activeViewKey;
+}
+
+export function resetNimiLifecycleStateForTests(): void {
+  accountEpoch = 0;
+  activeViewKey = null;
+}
 
 export interface FilmCompanionRunRequest {
   readonly mode: AiCompanionMode;
@@ -217,21 +238,104 @@ export function buildFilmCompanionMessages(
 }
 
 /**
- * Passive lifecycle listener: aborts active AI streams on transient disconnect
- * (`nimi:scope-change` with `scope: null`), `nimi:disconnected`, or `nimi:revoked`,
- * while NEVER clearing App-owned playlists, subtitles, or room notes.
+ * Hard-cut App Shell 0.28.0 passive lifecycle observer:
+ * - Sole authority: `snapshot.revoked` (boolean) and `snapshot.view?.viewKey` (`NimiAppView | null`).
+ * - Never treats `snapshot.view === null` alone as revocation.
+ * - Transient disconnect aborts active AI streams while preserving rooms, subtitles, notes, and drafts.
+ * - True revocation, sign-out, or view/account switch advances monotonic `accountEpoch`, aborts active
+ *   streams immediately, and notifies `onAccountCleared` while NEVER deleting local rooms or notes.
  */
 export function subscribeNimiDisconnectAbort(
   onAbortActiveStreams: () => void,
+  options: {
+    readonly onAccountCleared?: (reason: AccountClearedReason, epoch: number) => void;
+  } = {},
 ): () => void {
   let disposed = false;
   let attachedShell: NimiShellElement | null = null;
+  let lastNotifiedRevoked = false;
 
-  const handleScopeChange = (
-    event: CustomEvent<{ readonly scope: unknown | null }>,
-  ) => {
-    if (!event.detail?.scope) {
+  const advanceEpoch = (reason: AccountClearedReason, nextViewKey: string | null) => {
+    accountEpoch += 1;
+    activeViewKey = nextViewKey;
+    onAbortActiveStreams();
+    options.onAccountCleared?.(reason, accountEpoch);
+  };
+
+  const applySnapshot = (snapshot: NimiAppSessionSnapshot | null | undefined) => {
+    if (!snapshot) return;
+
+    const nextViewKey = snapshot.view?.viewKey ?? null;
+
+    if (snapshot.revoked) {
+      if (!lastNotifiedRevoked || activeViewKey !== null) {
+        lastNotifiedRevoked = true;
+        advanceEpoch("revoked", null);
+      } else {
+        onAbortActiveStreams();
+      }
+      return;
+    }
+    lastNotifiedRevoked = false;
+
+    if (snapshot.identity.status === "signed-out") {
+      if (activeViewKey !== null) {
+        advanceEpoch("signed-out", null);
+      } else {
+        onAbortActiveStreams();
+      }
+      return;
+    }
+
+    if (nextViewKey !== null && activeViewKey !== null && nextViewKey !== activeViewKey) {
+      advanceEpoch("session-changed", nextViewKey);
+      return;
+    }
+
+    if (nextViewKey !== null) {
+      activeViewKey = nextViewKey;
+    }
+  };
+
+  const handleStateChange = (event: Event) => {
+    const detail = (event as CustomEvent<{ readonly snapshot?: NimiAppSessionSnapshot }>).detail;
+    applySnapshot(detail?.snapshot ?? attachedShell?.snapshot);
+  };
+
+  const handleScopeChange = (event: Event) => {
+    const detail = (
+      event as CustomEvent<{
+        readonly scope?: NimiAppScope | null;
+        readonly viewKey?: string | null;
+        readonly retained?: boolean;
+        readonly reason?: NimiScopeChangeReason;
+      }>
+    ).detail;
+
+    const snapshot = attachedShell?.snapshot;
+    if (snapshot) {
+      applySnapshot(snapshot);
+    }
+
+    const nextViewKey = detail?.viewKey ?? snapshot?.view?.viewKey ?? null;
+    if (nextViewKey !== null && activeViewKey !== null && nextViewKey !== activeViewKey) {
+      advanceEpoch("session-changed", nextViewKey);
+      return;
+    }
+    if (nextViewKey !== null && !snapshot?.revoked) {
+      activeViewKey = nextViewKey;
+    }
+
+    if (!detail?.scope) {
       onAbortActiveStreams();
+      if (detail?.reason === "revoked" && !lastNotifiedRevoked) {
+        lastNotifiedRevoked = true;
+        advanceEpoch("revoked", null);
+      } else if (detail?.reason === "signed-out" && activeViewKey !== null) {
+        advanceEpoch("signed-out", null);
+      } else if (detail?.reason === "session-changed") {
+        advanceEpoch("session-changed", nextViewKey);
+      }
     }
   };
 
@@ -240,16 +344,22 @@ export function subscribeNimiDisconnectAbort(
   };
 
   const handleRevoked = () => {
-    onAbortActiveStreams();
+    if (!lastNotifiedRevoked || activeViewKey !== null) {
+      lastNotifiedRevoked = true;
+      advanceEpoch("revoked", null);
+    } else {
+      onAbortActiveStreams();
+    }
   };
 
   const attach = (shell: NimiShellElement) => {
     if (disposed || attachedShell === shell) return;
     attachedShell = shell;
-    shell.addEventListener(
-      "nimi:scope-change",
-      handleScopeChange as EventListener,
-    );
+    if (shell.snapshot) {
+      applySnapshot(shell.snapshot);
+    }
+    shell.addEventListener("nimi:state-change", handleStateChange);
+    shell.addEventListener("nimi:scope-change", handleScopeChange);
     shell.addEventListener("nimi:disconnected", handleDisconnected);
     shell.addEventListener("nimi:revoked", handleRevoked);
   };
@@ -261,17 +371,15 @@ export function subscribeNimiDisconnectAbort(
     void waitForNimiShell({ timeoutMs: 8000 })
       .then((shell) => attach(shell))
       .catch(() => {
-        // Running without shell host (e.g. unit test or plain offline preview).
+        // Running without shell host (e.g. unit test or plain LAN browser client).
       });
   }
 
   return () => {
     disposed = true;
     if (attachedShell) {
-      attachedShell.removeEventListener(
-        "nimi:scope-change",
-        handleScopeChange as EventListener,
-      );
+      attachedShell.removeEventListener("nimi:state-change", handleStateChange);
+      attachedShell.removeEventListener("nimi:scope-change", handleScopeChange);
       attachedShell.removeEventListener("nimi:disconnected", handleDisconnected);
       attachedShell.removeEventListener("nimi:revoked", handleRevoked);
       attachedShell = null;
@@ -286,6 +394,7 @@ export function subscribeNimiDisconnectAbort(
 export async function runFilmCompanionStream(
   request: FilmCompanionRunRequest,
 ): Promise<FilmCompanionRunResult> {
+  const startEpoch = getNimiAccountEpoch();
   const runtimeResult = await requireNimiRuntime({
     feature: FEATURE_LABEL_BY_MODE[request.mode],
     action: "ai",
@@ -315,7 +424,7 @@ export async function runFilmCompanionStream(
     }
   };
 
-  if (request.signal?.aborted || scope.signal.aborted) {
+  if (request.signal?.aborted || scope.signal.aborted || getNimiAccountEpoch() !== startEpoch) {
     return { status: "aborted", text: "" };
   }
 
@@ -344,15 +453,18 @@ export async function runFilmCompanionStream(
     });
     activeStream = stream;
 
-    if (combinedController.signal.aborted) {
+    if (combinedController.signal.aborted || getNimiAccountEpoch() !== startEpoch) {
       await stream.cancel().catch(() => {});
-      return { status: "aborted", text: accumulated };
+      return { status: "aborted", text: "" };
     }
 
     for await (const event of stream) {
-      if (combinedController.signal.aborted) {
+      if (combinedController.signal.aborted || getNimiAccountEpoch() !== startEpoch) {
         await stream.cancel().catch(() => {});
-        return { status: "aborted", text: accumulated };
+        return {
+          status: "aborted",
+          text: getNimiAccountEpoch() === startEpoch ? accumulated : "",
+        };
       }
 
       if (event.type === "delta" && event.text) {
@@ -368,6 +480,9 @@ export async function runFilmCompanionStream(
             "The AI model could not complete this request.",
         };
       } else if (event.type === "completed") {
+        if (getNimiAccountEpoch() !== startEpoch) {
+          return { status: "aborted", text: "" };
+        }
         return {
           status: "completed",
           text: accumulated,
@@ -376,12 +491,18 @@ export async function runFilmCompanionStream(
     }
 
     return {
-      status: combinedController.signal.aborted ? "aborted" : "completed",
-      text: accumulated,
+      status:
+        combinedController.signal.aborted || getNimiAccountEpoch() !== startEpoch
+          ? "aborted"
+          : "completed",
+      text: getNimiAccountEpoch() === startEpoch ? accumulated : "",
     };
   } catch (err) {
-    if (combinedController.signal.aborted) {
-      return { status: "aborted", text: accumulated };
+    if (combinedController.signal.aborted || getNimiAccountEpoch() !== startEpoch) {
+      return {
+        status: "aborted",
+        text: getNimiAccountEpoch() === startEpoch ? accumulated : "",
+      };
     }
     const message =
       err instanceof Error ? err.message : "Failed to stream AI response.";

@@ -3,19 +3,16 @@ app_id: io.github.nimiplatform.watchparty
 profile: standalone
 manifest_role: submitted-input
 carriers:
-  - managed-web
-  - web
+  - native
 locales:
   en:
     display_name: WatchParty
-    summary: Local-first cinema screening room and AI film club with local video playback, interactive SRT/VTT subtitle transcript, screening playlists, timestamped notes, and a spoiler-free AI Film Companion.
+    summary: Local-first native desktop screening room powered by an embedded zero-DB upstream WatchParty Express + Socket.IO server for real-time multi-device playback sync, room chat, SRT/VTT subtitles, and a spoiler-free AI Film Companion.
   zh:
     display_name: WatchParty 私人放映室
-    summary: 本地优先的深色影院放映室与 AI 观影俱乐部，支持本地视频播放、交互式 SRT/VTT 字幕脚本、放映片单队列、时间戳观影笔记与防剧透 AI 观影伴侣。
+    summary: 本地优先的桌面同步放映室，内置零数据库原版 WatchParty Express + Socket.IO 服务端，支持多设备实时播放/暂停/进度同步、房间聊天、交互式 SRT/VTT 字幕与防剧透 AI 观影伴侣。
 surface_tone: dark
 access_mode: guest-preview
-public_slug: watchparty
-routing_mode: spa
 app_access:
   - runtime.consume
 ai_slots:
@@ -23,31 +20,55 @@ ai_slots:
     capability_contract: text.generate
     label: AI Film Companion
     description: Spoiler-free scene and subtitle explainer, bilingual subtitle translator, and film club discussion and recap assistant grounded on the current playback window and room notes.
-    required: true
-remote_access:
-  mode: direct
+    required: false
 storage_policy:
-  kind: nimi-mediated-default
+  kind: app-owned-os-storage
+  os_storage_disclosure:
+    - path_pattern: Electron userData within the Nimi host profile
+      purpose: Local screening room playlists, subtitle transcript caches, and timestamped film club notes stored inside the desktop host profile
+      expected_size_band: A few KB to a few MB of plain text notes and subtitle cues
 build:
   output_dir: dist/renderer
-  build_command: pnpm run build
+  build_command: pnpm run build:electron:production
   test_command: pnpm run test:app
   targets:
-    desktop-universal:
-      payload_path: dist/renderer
-      runtime_entry: payload/index.html
-      build_command: pnpm run build
-    web:
-      payload_path: dist-web
-      runtime_entry: payload/index.html
-      build_command: pnpm run build:web
+    windows-x86_64:
+      payload_path: dist-electron-package/watchparty-nimi-shell-win32-x64
+      runtime_entry: payload/watchparty-nimi-shell.exe
+      build_command: pnpm run build:electron:production
+    macos-aarch64:
+      payload_path: dist-electron-package/watchparty-nimi-shell-darwin-arm64
+      runtime_entry: payload/watchparty-nimi-shell.app/Contents/MacOS/watchparty-nimi-shell
+      build_command: pnpm run build:electron:production
 local_development:
   electron:
     renderer_origin: http://127.0.0.1:4437
-  web:
-    command: pnpm run dev:web
-    local_port: 4437
+    host_source_directory: src-electron
+safety_profile:
+  intended_audience: general
+  content_descriptors: []
+  ai:
+    direct_interaction: true
+    interaction_notice: present
+    risk_features: []
+    subject_notice: not-applicable
+    outputs:
+      - modality: text
+        exposure: exportable
+        publication_control: not-applicable
+        in_product_notice: present
+        export_visible_marking: absent
+        machine_readable_marking: absent
+  data_practices:
+    publisher_direct_external_network: false
+    telemetry: []
+    third_party_account: none
+    user_content_sharing: private
+    commercial_features: []
+    sensitive_data_categories: []
+  high_impact_decision_uses: []
 metadata:
   icon: assets/icon.png
+  author: Howard Chung and WatchParty contributors (howardchung/watchparty); Nimi adaptation contributors
   homepage_url: https://github.com/nimiplatform/watchparty
   support_url: https://github.com/nimiplatform/watchparty/issues

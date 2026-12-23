@@ -1,9 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert } from "@mantine/core";
+import type { ChatMessage, RoomUser, StringDict } from "../server/types";
 import { FilmCompanionDrawer } from "./components/FilmCompanionDrawer";
+import { LiveSyncModal } from "./components/LiveSyncModal";
 import { ScreeningSidebar, type SidebarTab } from "./components/ScreeningSidebar";
 import { TheaterStage } from "./components/TheaterStage";
 import { TopBar } from "./components/TopBar";
+import {
+  createWatchPartyRoom,
+  fetchEmbeddedServerInfo,
+  toggleEmbeddedServerLanMode,
+  WatchPartyRoomClient,
+  type EmbeddedServerInfo,
+} from "./sync/watchPartySocket";
 import {
   addLocalVideoToRoom,
   addReactionNote,
@@ -74,6 +83,21 @@ export const App: React.FC = () => {
   const [aiMode, setAiMode] = useState<AiCompanionMode>("explain");
   const [notice, setNotice] = useState<string | null>(null);
 
+  // Embedded WatchParty Express + Socket.IO multi-device sync state
+  const [liveSyncOpen, setLiveSyncOpen] = useState(false);
+  const [serverInfo, setServerInfo] = useState<EmbeddedServerInfo | null>(null);
+  const [syncConnected, setSyncConnected] = useState(false);
+  const [syncRoomName, setSyncRoomName] = useState<string | null>(null);
+  const [syncServerOrigin, setSyncServerOrigin] = useState("");
+  const [syncDisplayName, setSyncDisplayName] = useState("Cinema Host");
+  const [syncRoster, setSyncRoster] = useState<readonly RoomUser[]>([]);
+  const [syncNameMap, setSyncNameMap] = useState<StringDict>({});
+  const [syncChat, setSyncChat] = useState<readonly ChatMessage[]>([]);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const syncClientRef = useRef<WatchPartyRoomClient | null>(null);
+  const applyingRemoteSyncRef = useRef(false);
+
   // In-memory Blob URLs for local video files attached in the current session.
   const [blobUrlMap, setBlobUrlMap] = useState<Record<string, string>>({});
   const blobUrlMapRef = useRef<Record<string, string>>({});
@@ -83,6 +107,172 @@ export const App: React.FC = () => {
   const videoInputRef = useRef<HTMLInputElement | null>(null);
   const subtitleInputRef = useRef<HTMLInputElement | null>(null);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Discover embedded Electron WatchParty server passively (no error if unavailable in unit tests)
+  useEffect(() => {
+    let active = true;
+    void fetchEmbeddedServerInfo().then((info) => {
+      if (!active || !info) return;
+      setServerInfo(info);
+      setSyncServerOrigin((prev) => prev || info.origin);
+    });
+    return () => {
+      active = false;
+      syncClientRef.current?.disconnect();
+      syncClientRef.current = null;
+    };
+  }, []);
+
+  const connectLiveRoom = useCallback(
+    (origin: string, roomSlug: string) => {
+      syncClientRef.current?.disconnect();
+      setSyncError(null);
+      setSyncBusy(true);
+
+      const client = new WatchPartyRoomClient(origin, roomSlug, syncDisplayName, {
+        onConnect: () => {
+          setSyncConnected(true);
+          setSyncBusy(false);
+          setSyncRoomName(roomSlug);
+          setSyncServerOrigin(origin);
+          setNotice(`Connected to live WatchParty room "${roomSlug}".`);
+        },
+        onDisconnect: () => {
+          setSyncConnected(false);
+          setSyncBusy(false);
+        },
+        onError: (message) => {
+          setSyncError(message);
+          setSyncBusy(false);
+        },
+        onHostState: (hostState) => {
+          applyingRemoteSyncRef.current = true;
+          try {
+            setPaused(hostState.paused);
+            setPlaybackRate(hostState.playbackRate || 1);
+            setLoop(Boolean(hostState.loop));
+            if (Number.isFinite(hostState.videoTS)) {
+              setCurrentTime(hostState.videoTS);
+              if (videoRef.current) videoRef.current.currentTime = hostState.videoTS;
+            }
+          } finally {
+            applyingRemoteSyncRef.current = false;
+          }
+        },
+        onPlay: () => {
+          applyingRemoteSyncRef.current = true;
+          try {
+            setPaused(false);
+            if (videoRef.current?.paused) {
+              void videoRef.current.play().catch(() => {});
+            }
+          } finally {
+            applyingRemoteSyncRef.current = false;
+          }
+        },
+        onPause: () => {
+          applyingRemoteSyncRef.current = true;
+          try {
+            setPaused(true);
+            if (videoRef.current && !videoRef.current.paused) {
+              videoRef.current.pause();
+            }
+          } finally {
+            applyingRemoteSyncRef.current = false;
+          }
+        },
+        onSeek: (seconds) => {
+          applyingRemoteSyncRef.current = true;
+          try {
+            setCurrentTime(seconds);
+            if (videoRef.current) {
+              videoRef.current.currentTime = seconds;
+            }
+          } finally {
+            applyingRemoteSyncRef.current = false;
+          }
+        },
+        onPlaybackRate: (rate) => {
+          applyingRemoteSyncRef.current = true;
+          try {
+            setPlaybackRate(rate);
+          } finally {
+            applyingRemoteSyncRef.current = false;
+          }
+        },
+        onLoop: (nextLoop) => {
+          applyingRemoteSyncRef.current = true;
+          try {
+            setLoop(nextLoop);
+          } finally {
+            applyingRemoteSyncRef.current = false;
+          }
+        },
+        onRoster: (nextRoster) => setSyncRoster(nextRoster),
+        onNameMap: (nextNames) => setSyncNameMap(nextNames),
+        onChatInit: (messages) => setSyncChat(messages),
+        onChatMessage: (message) =>
+          setSyncChat((prev) => [...prev.slice(-99), message]),
+      });
+
+      syncClientRef.current = client;
+    },
+    [syncDisplayName],
+  );
+
+  const handleCreateAndJoinLiveRoom = useCallback(
+    async (origin: string, customRoomName: string) => {
+      if (!origin.trim()) {
+        setSyncError("Enter a WatchParty server URL first.");
+        return;
+      }
+      setSyncBusy(true);
+      setSyncError(null);
+      try {
+        const created = await createWatchPartyRoom(origin, {
+          ...(customRoomName.trim() ? { roomName: customRoomName.trim() } : {}),
+        });
+        connectLiveRoom(origin, created.name);
+        const refreshed = await fetchEmbeddedServerInfo();
+        if (refreshed) setServerInfo(refreshed);
+      } catch (err) {
+        setSyncError(err instanceof Error ? err.message : "Could not create live room.");
+        setSyncBusy(false);
+      }
+    },
+    [connectLiveRoom],
+  );
+
+  const handleLeaveLiveRoom = useCallback(() => {
+    syncClientRef.current?.disconnect();
+    syncClientRef.current = null;
+    setSyncConnected(false);
+    setSyncRoomName(null);
+    setSyncRoster([]);
+    setSyncChat([]);
+  }, []);
+
+  const handleToggleLanMode = useCallback(async (enabled: boolean) => {
+    setSyncBusy(true);
+    setSyncError(null);
+    try {
+      syncClientRef.current?.disconnect();
+      syncClientRef.current = null;
+      setSyncConnected(false);
+      const updated = await toggleEmbeddedServerLanMode(enabled);
+      if (updated) {
+        setServerInfo(updated);
+        setSyncServerOrigin(updated.origin);
+        setNotice(
+          enabled
+            ? `LAN WatchParty server active on port ${updated.port}.`
+            : `WatchParty server restricted to local loopback (${updated.origin}).`,
+        );
+      }
+    } finally {
+      setSyncBusy(false);
+    }
+  }, []);
 
   // Persist local screening rooms, playlists, subtitles, and timestamped notes to localStorage.
   useEffect(() => {
@@ -163,8 +353,11 @@ export const App: React.FC = () => {
       if (activeItem.sourceKind === "local-file" && videoRef.current) {
         videoRef.current.currentTime = clamped;
       }
+      if (!applyingRemoteSyncRef.current && syncClientRef.current && syncConnected) {
+        syncClientRef.current.emitSeek(clamped);
+      }
     },
-    [activeItem.duration, activeItem.sourceKind],
+    [activeItem.duration, activeItem.sourceKind, syncConnected],
   );
 
   const handleTogglePlay = useCallback(() => {
@@ -176,19 +369,33 @@ export const App: React.FC = () => {
       }
       if (videoEl.paused) {
         void videoEl.play().catch(() => {});
+        if (!applyingRemoteSyncRef.current && syncClientRef.current && syncConnected) {
+          syncClientRef.current.emitPlay();
+        }
       } else {
         videoEl.pause();
+        if (!applyingRemoteSyncRef.current && syncClientRef.current && syncConnected) {
+          syncClientRef.current.emitPause();
+        }
       }
       return;
     }
 
     setPaused((prev) => {
+      const nextPaused = !prev;
       if (prev && currentTime >= activeItem.duration - 0.1) {
         setCurrentTime(0);
       }
-      return !prev;
+      if (!applyingRemoteSyncRef.current && syncClientRef.current && syncConnected) {
+        if (nextPaused) {
+          syncClientRef.current.emitPause();
+        } else {
+          syncClientRef.current.emitPlay();
+        }
+      }
+      return nextPaused;
     });
-  }, [activeItem.sourceKind, activeItem.duration, currentTime]);
+  }, [activeItem.sourceKind, activeItem.duration, currentTime, syncConnected]);
 
   const handleBookmarkMoment = useCallback(() => {
     const text = activeCue
@@ -351,6 +558,9 @@ export const App: React.FC = () => {
         rooms={store.rooms}
         activeRoom={activeRoom}
         aiPanelOpen={aiPanelOpen}
+        liveSyncConnected={syncConnected}
+        liveSyncPeerCount={syncRoster.length}
+        onOpenLiveSync={() => setLiveSyncOpen(true)}
         onSelectRoom={(roomId) => {
           setStore((prev) => ({ ...prev, activeRoomId: roomId }));
           const target = store.rooms.find((r) => r.id === roomId);
@@ -586,6 +796,32 @@ export const App: React.FC = () => {
           />
         )}
       </main>
+
+      <LiveSyncModal
+        opened={liveSyncOpen}
+        onClose={() => setLiveSyncOpen(false)}
+        serverInfo={serverInfo}
+        connected={syncConnected}
+        activeRoomName={syncRoomName}
+        activeServerOrigin={syncServerOrigin}
+        displayName={syncDisplayName}
+        roster={syncRoster}
+        nameMap={syncNameMap}
+        chatMessages={syncChat}
+        syncError={syncError}
+        busy={syncBusy}
+        onChangeDisplayName={(next) => {
+          setSyncDisplayName(next);
+          syncClientRef.current?.setName(next);
+        }}
+        onCreateAndJoinRoom={(origin, customName) =>
+          void handleCreateAndJoinLiveRoom(origin, customName)
+        }
+        onJoinRoom={(origin, roomSlug) => connectLiveRoom(origin, roomSlug)}
+        onLeaveRoom={handleLeaveLiveRoom}
+        onToggleLanMode={(enabled) => void handleToggleLanMode(enabled)}
+        onSendChat={(text) => syncClientRef.current?.sendChat(text)}
+      />
 
       {/* Hidden local file inputs */}
       <input

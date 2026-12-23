@@ -1,3 +1,4 @@
+import type { NimiAppSessionSnapshot } from "@nimiplatform/app-shell";
 import fs from "node:fs";
 import path from "node:path";
 import React from "react";
@@ -8,9 +9,33 @@ import { App } from "../App";
 import {
   buildFilmCompanionMessages,
   COMPANION_SLOT_ID,
+  getNimiAccountEpoch,
+  resetNimiLifecycleStateForTests,
 } from "../nimi/filmCompanion";
 import { WATCHPARTY_STORAGE_KEY } from "../store/screeningStore";
 import { parseSubtitles } from "../utils/subtitles";
+
+function makeSnapshot(
+  overrides: Partial<NimiAppSessionSnapshot> = {},
+): NimiAppSessionSnapshot {
+  const ac = new AbortController();
+  return {
+    identity: {
+      status: "signed-in",
+      user: { displayName: "Alice", accountId: "acc-alice" },
+      viewKey: "view-alice",
+      signal: ac.signal,
+    },
+    runtime: { status: "disconnected" },
+    busy: "none",
+    issue: null,
+    pendingRevocation: false,
+    revoked: false,
+    view: { viewKey: "view-alice", scope: null },
+    webView: { viewKey: "view-alice", scope: null },
+    ...overrides,
+  };
+}
 
 const mockRequireNimiRuntime = vi.fn();
 const mockGetNimiShell = vi.fn();
@@ -41,6 +66,7 @@ function renderApp() {
 
 describe("WatchParty Nimi Film Companion & ownership guarantees", () => {
   beforeEach(() => {
+    resetNimiLifecycleStateForTests();
     mockRequireNimiRuntime.mockReset();
     mockGetNimiShell.mockReset();
     mockWaitForNimiShell.mockReset();
@@ -383,5 +409,118 @@ ENDING SPOILER: Mara wrote the letter herself.
     await waitFor(() => {
       expect(cancelSpy).toHaveBeenCalled();
     });
+  });
+
+  it("enforces App Shell 0.28.0 contract: view === null is not revocation, while snapshot.revoked and viewKey switch advance accountEpoch and clear AI output without deleting rooms", async () => {
+    const fakeShell = document.createElement("div");
+    mockGetNimiShell.mockReturnValue(fakeShell);
+
+    const scopeController = new AbortController();
+    mockRequireNimiRuntime.mockResolvedValue({
+      ok: true,
+      scope: {
+        signal: scopeController.signal,
+        viewKey: "view-alice",
+        features: {},
+        client: {
+          ai: {
+            text: {
+              streamTurn: vi.fn().mockResolvedValue({
+                cancel: vi.fn().mockResolvedValue(undefined),
+                async *[Symbol.asyncIterator]() {
+                  yield { type: "delta", text: "Alice private film analysis" };
+                  yield { type: "completed", finishReason: "stop" };
+                },
+              }),
+            },
+          },
+        },
+      },
+    });
+
+    renderApp();
+    fireEvent.click(screen.getByTestId("nimi-watchparty-ai-btn"));
+    fireEvent.click(screen.getByTestId("nimi-watchparty-run-btn"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("nimi-watchparty-output").textContent).toContain(
+        "Alice private film analysis",
+      );
+    });
+
+    // Establish Alice's viewKey
+    fakeShell.dispatchEvent(
+      new CustomEvent("nimi:state-change", {
+        detail: { snapshot: makeSnapshot() },
+      }),
+    );
+    const epoch0 = getNimiAccountEpoch();
+
+    // 1) snapshot.view === null without revoked MUST NOT revoke or clear AI output
+    fakeShell.dispatchEvent(
+      new CustomEvent("nimi:state-change", {
+        detail: {
+          snapshot: makeSnapshot({
+            identity: { status: "checking" },
+            revoked: false,
+            view: null,
+            webView: null,
+          }),
+        },
+      }),
+    );
+    expect(getNimiAccountEpoch()).toBe(epoch0);
+    expect(screen.getByTestId("nimi-watchparty-output").textContent).toContain(
+      "Alice private film analysis",
+    );
+
+    // 2) snapshot.revoked === true advances accountEpoch and clears ephemeral AI output while keeping rooms intact
+    fakeShell.dispatchEvent(
+      new CustomEvent("nimi:state-change", {
+        detail: {
+          snapshot: makeSnapshot({
+            identity: { status: "signed-out" },
+            revoked: true,
+            view: null,
+            webView: null,
+          }),
+        },
+      }),
+    );
+    expect(getNimiAccountEpoch()).toBe(epoch0 + 1);
+    await waitFor(() => {
+      expect(screen.getByTestId("nimi-watchparty-output").textContent).not.toContain(
+        "Alice private film analysis",
+      );
+    });
+    expect(screen.getByTestId("active-video-title").textContent).toContain(
+      "Nocturne at Station 9",
+    );
+
+    // 3) Switching viewKey from view-alice -> view-bob advances accountEpoch
+    fakeShell.dispatchEvent(
+      new CustomEvent("nimi:state-change", {
+        detail: { snapshot: makeSnapshot() },
+      }),
+    );
+    const epochBeforeSwitch = getNimiAccountEpoch();
+    const bobAc = new AbortController();
+    fakeShell.dispatchEvent(
+      new CustomEvent("nimi:state-change", {
+        detail: {
+          snapshot: makeSnapshot({
+            identity: {
+              status: "signed-in",
+              user: { displayName: "Bob", accountId: "acc-bob" },
+              viewKey: "view-bob",
+              signal: bobAc.signal,
+            },
+            view: { viewKey: "view-bob", scope: null },
+            webView: { viewKey: "view-bob", scope: null },
+          }),
+        },
+      }),
+    );
+    expect(getNimiAccountEpoch()).toBe(epochBeforeSwitch + 1);
   });
 });

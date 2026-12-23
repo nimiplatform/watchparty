@@ -11,6 +11,7 @@ import {
   Tooltip,
 } from "@mantine/core";
 import {
+  IconBroadcast,
   IconChevronDown,
   IconDatabaseExport,
   IconDatabaseImport,
@@ -29,6 +30,9 @@ interface TopBarProps {
   readonly rooms: readonly ScreeningRoom[];
   readonly activeRoom: ScreeningRoom;
   readonly aiPanelOpen: boolean;
+  readonly liveSyncConnected: boolean;
+  readonly liveSyncPeerCount: number;
+  readonly onOpenLiveSync: () => void;
   readonly onSelectRoom: (roomId: string) => void;
   readonly onCreateRoom: (name: string, description: string) => void;
   readonly onDeleteRoom: (roomId: string) => void;
@@ -44,6 +48,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   rooms,
   activeRoom,
   aiPanelOpen,
+  liveSyncConnected,
+  liveSyncPeerCount,
+  onOpenLiveSync,
   onSelectRoom,
   onCreateRoom,
   onDeleteRoom,
@@ -220,6 +227,19 @@ export const TopBar: React.FC<TopBarProps> = ({
               </Menu.Item>
             </Menu.Dropdown>
           </Menu>
+
+          <Tooltip label="Host or join a real-time multi-device WatchParty Socket.IO sync room">
+            <Button
+              size="xs"
+              variant={liveSyncConnected ? "filled" : "light"}
+              color={liveSyncConnected ? "green" : "cyan"}
+              data-testid="live-sync-btn"
+              leftSection={<IconBroadcast size={15} />}
+              onClick={onOpenLiveSync}
+            >
+              {liveSyncConnected ? `Live (${liveSyncPeerCount})` : "Live Sync"}
+            </Button>
+          </Tooltip>
 
           <Button
             size="xs"

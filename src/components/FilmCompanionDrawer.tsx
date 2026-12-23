@@ -115,13 +115,26 @@ export const FilmCompanionDrawer: React.FC<FilmCompanionDrawerProps> = ({
     [mode, cues, currentTime, selectedCueIds],
   );
 
-  // Abort ONLY in-flight AI streams on transient disconnect / unmount; never touch local room data.
+  // App Shell 0.28.0 passive lifecycle observer:
+  // - Transient disconnect aborts in-flight AI stream while keeping local rooms & draft intact.
+  // - Revocation (`snapshot.revoked`), sign-out, or account switch (`viewKey` changed)
+  //   clears ephemeral AI output while NEVER deleting local rooms, notes, or live WatchParty sync.
   useEffect(() => {
-    const unsubscribe = subscribeNimiDisconnectAbort(() => {
-      if (abortControllerRef.current && !abortControllerRef.current.signal.aborted) {
-        abortControllerRef.current.abort();
-      }
-    });
+    const unsubscribe = subscribeNimiDisconnectAbort(
+      () => {
+        if (abortControllerRef.current && !abortControllerRef.current.signal.aborted) {
+          abortControllerRef.current.abort();
+        }
+      },
+      {
+        onAccountCleared: () => {
+          setOutputText("");
+          setErrorMessage(null);
+          setSavedToast(false);
+          setStreaming(false);
+        },
+      },
+    );
     return () => {
       unsubscribe();
       if (abortControllerRef.current && !abortControllerRef.current.signal.aborted) {

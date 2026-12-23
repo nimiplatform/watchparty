@@ -1,3 +1,4 @@
+import "@nimiplatform/app-shell/runtime";
 import "@mantine/core/styles.css";
 import "./index.css";
 
