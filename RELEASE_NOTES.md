@@ -1,0 +1,5 @@
+# Release Notes — WatchParty 0.1.0
+
+- Delivered WatchParty (adapted from `howardchung/watchparty`, MIT) as a local-first Nimi Native Desktop app (`windows-x86_64`, `macos-aarch64`) embedding an authentic zero-database upstream WatchParty Express 5 + Socket.IO 4.8 room synchronization server (`CMD:host`, `CMD:play`, `CMD:pause`, `CMD:seek`, `CMD:playbackRate`, `CMD:loop`, `CMD:chat`, `CMD:name`, `CMD:playlist*`, `REC:*`) with upstream 3-word room monikers (`words/`).
+- Added opt-in LAN hosting (`0.0.0.0`) inside **Live Sync** alongside default loopback (`127.0.0.1`) binding, dark-cinema local video playback, interactive SRT/VTT subtitle seek and translation, and timestamped Markdown film club notes stored locally inside the Nimi host profile.
+- Adopted Nimi App Shell 0.28.0, SDK 0.27.1, Kit 0.27.0, and App Tools 0.18.1 with canonical `snapshot.revoked` and per-view `snapshot.view.viewKey` isolation and an optional spoiler-free **AI Film Companion** (`companion` slot) that aborts in-flight streams on sign-out, revocation, or account switch while preserving saved rooms, subtitles, and notes.
