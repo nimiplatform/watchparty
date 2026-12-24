@@ -30,5 +30,5 @@ Click **AI Film Companion** whenever you want on-demand cinema commentary powere
 
 ## Help & Upstream Project
 
-- WatchParty Nimi adaptation & issue tracker: https://github.com/nimiplatform/watchparty/issues
+- [Nimi fork](https://github.com/nimiplatform/watchparty) · [Report an issue](https://github.com/nimiplatform/nimi/issues)
 - Upstream WatchParty project (MIT License): https://github.com/howardchung/watchparty

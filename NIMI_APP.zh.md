@@ -22,5 +22,5 @@ WatchParty 是面向 Nimi Desktop 的本地优先多设备同步放映室（`nat
 
 ## 帮助与源码
 
-- Nimi 适配仓库：https://github.com/nimiplatform/watchparty/issues
+- [Nimi 适配仓库](https://github.com/nimiplatform/watchparty) · [反馈问题](https://github.com/nimiplatform/nimi/issues)
 - 上游项目（MIT）：https://github.com/howardchung/watchparty
