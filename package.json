@@ -1,6 +1,6 @@
 {
   "name": "watchparty",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -46,7 +46,7 @@
   },
   "devDependencies": {
     "@electron/packager": "^20.3.0",
-    "@nimiplatform/app-tools": "^0.18.1",
+    "@nimiplatform/app-tools": "^0.18.4",
     "@nimiplatform/nimi-coding": "^0.7.1",
     "@testing-library/react": "^16.3.0",
     "@types/compression": "^1.8.1",
